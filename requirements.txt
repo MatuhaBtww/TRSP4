@@ -1,0 +1,90 @@
+from typing import Any
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.exceptions import CustomExceptionA, CustomExceptionB
+from app.inmemory import UserIn, UserOut, create_user, delete_user, get_user
+from app.models.product import Product
+from app.schemas.errors import ErrorDetails, ErrorResponse
+from app.schemas.user import UserPayload
+
+app = FastAPI(title="TRSP KR4")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.exception_handler(CustomExceptionA)
+def handle_custom_a(_: Request, exc: CustomExceptionA):
+    body = ErrorResponse(code="CUSTOM_A", message=exc.message)
+    return JSONResponse(status_code=418, content=body.model_dump())
+
+
+@app.exception_handler(CustomExceptionB)
+def handle_custom_b(_: Request, exc: CustomExceptionB):
+    body = ErrorResponse(code="CUSTOM_B", message=exc.message)
+    return JSONResponse(status_code=404, content=body.model_dump())
+
+
+@app.exception_handler(RequestValidationError)
+def handle_validation(_: Request, exc: RequestValidationError):
+    body = ErrorResponse(
+        code="VALIDATION_ERROR",
+        message="Request validation failed",
+        details=ErrorDetails(reason="pydantic", extra=exc.errors()),
+    )
+    return JSONResponse(status_code=422, content=body.model_dump())
+
+
+@app.get("/errors/a")
+def raise_a():
+    raise CustomExceptionA(message="Condition for A failed")
+
+
+@app.get("/errors/b")
+def raise_b():
+    raise CustomExceptionB(message="Resource not found for B")
+
+
+@app.post("/users/validate")
+def validate_user(user: UserPayload):
+    return {"ok": True, "user": user.model_dump()}
+
+
+@app.get("/products")
+def list_products(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    products = db.scalars(select(Product).order_by(Product.id)).all()
+    return [
+        {
+            "id": p.id,
+            "title": p.title,
+            "price": float(p.price),
+            "count": p.count,
+            "description": p.description,
+        }
+        for p in products
+    ]
+
+
+# In-memory API (task 11.2)
+@app.post("/mem/users", response_model=UserOut, status_code=201)
+def mem_create_user(user: UserIn):
+    return create_user(user)
+
+
+@app.get("/mem/users/{user_id}", response_model=UserOut)
+def mem_get_user(user_id: int):
+    return get_user(user_id)
+
+
+@app.delete("/mem/users/{user_id}", status_code=204)
+def mem_delete_user(user_id: int):
+    return delete_user(user_id)
+
